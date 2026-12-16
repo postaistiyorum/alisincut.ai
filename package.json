@@ -1,0 +1,20 @@
+{
+  "name": "alisin-plan",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/app.js && node --check public/sw.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.0.0",
+    "dotenv": "^16.0.0",
+    "express": "^4.21.0",
+    "openai": "^6.0.0",
+    "web-push": "^3.6.0"
+  }
+}
