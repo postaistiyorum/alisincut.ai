@@ -17,9 +17,33 @@ async function sync(){if(busy||!navigator.onLine||!session?.access_token||!confi
 const pending=rows.filter(x=>x.dirty&&!x.conflict);for(const t of pending){const body={user_id:user,client_key:t.id,title:t.title,project:t.project,priority:t.priority,notes:t.notes,due_at:t.due_at,done:t.done,deleted:t.deleted,client_updated_at:t.client_updated_at};await db('POST','tasks?on_conflict=user_id,client_key',body);t.dirty=false}save();render();const conflicts=rows.filter(x=>x.conflict).length;$('syncState').textContent=conflicts?conflicts+' çakışma: yerel veri korundu; JSON yedeği alın.':'Bulutla eşitlendi: '+new Date().toLocaleTimeString('tr-TR');status('Görevler hazır.')}catch(e){$('syncState').textContent='Eşitleme bekliyor: '+e.message;save()}finally{busy=false}}
 $('refresh').onclick=sync;window.addEventListener('online',()=>{status('İnternet geldi, eşitleme başlıyor.');sync()});window.addEventListener('offline',()=>status('Çevrimdışı: Görevler cihazda saklanıyor.'));setInterval(()=>{if(navigator.onLine)sync()},45000);
 async function bearer(){const t=await token();if(!t)throw Error('AI ve bildirimler için giriş gerekli');return {'Content-Type':'application/json',Authorization:'Bearer '+t}}
-$('askAI').onclick=async()=>{try{if(!navigator.onLine)throw Error('Yapay zekâ için internet gerekli.');await sync();const r=await fetch('/api/ai',{method:'POST',headers:await bearer(),body:'{}'});const j=await r.json();if(!r.ok)throw Error(j.error);$('aiResult').textContent=j.text}catch(e){$('aiResult').textContent='Hata: '+e.message}};
+// Free deterministic daily planning; does not call any external AI service.
+function freeDailyPlan(){
+  const active=rows.filter(t=>!t.deleted&&!t.done);
+  const out=$('aiResult');
+  if(!active.length){out.textContent='Açık görev bulunmuyor. Yeni görev ekleyerek plan oluşturabilirsiniz.';return;}
+  const current=Date.now(), dayEnd=new Date();dayEnd.setHours(23,59,59,999);
+  const weight={Acil:0,'Önemli':1,Normal:2};
+  const sorted=[...active].sort((a,b)=>{
+    const da=a.due_at?Date.parse(a.due_at):Infinity,db=b.due_at?Date.parse(b.due_at):Infinity;
+    const aLate=da<current?0:1,bLate=db<current?0:1;
+    return aLate-bLate || (weight[a.priority]??2)-(weight[b.priority]??2) || da-db || a.title.localeCompare(b.title,'tr');
+  });
+  const fmt=new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'short'});
+  const lines=['ÜCRETSİZ GÜNLÜK PLAN','Açık görev: '+active.length,''];
+  for(const [i,t] of sorted.slice(0,10).entries()){
+    const d=t.due_at?new Date(t.due_at):null;
+    const when=d&&!Number.isNaN(d.getTime())?fmt.format(d):'Tarih belirtilmemiş';
+    const tag=d&&d.getTime()<current?'GECİKMİŞ':d&&d.getTime()<=dayEnd.getTime()?'BUGÜN':'PLANLI';
+    lines.push((i+1)+'. ['+tag+'] '+t.title+' | '+t.priority+' | '+when);
+  }
+  if(sorted.length>10)lines.push('Diğer '+(sorted.length-10)+' açık görev listelenmedi.');
+  lines.push('','Not: Bu liste öncelik ve tarihe göre otomatik sıralanır; yapay zekâ API ücreti yoktur. Görevler değiştirilmez.');
+  out.textContent=lines.join('\n');
+}
+$('askAI').onclick=freeDailyPlan;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;$('voice').onclick=()=>{if(!SR)return status('Ses tanıma bu tarayıcıda yok.');const r=new SR();r.lang='tr-TR';r.onresult=e=>{openTask();$('title').value=e.results[0][0].transcript.slice(0,160)};r.onerror=e=>status('Mikrofon: '+e.error);r.start()};
 function vapidBytes(s){const raw=atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0))}
-$('enablePush').onclick=async()=>{try{if(!config?.vapidPublicKey)throw Error('VAPID kurulumu eksik');if(!('PushManager'in window))throw Error('Tarayıcı desteklemiyor');if(await Notification.requestPermission()!=='granted')throw Error('İzin verilmedi');const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:vapidBytes(config.vapidPublicKey)});const r=await fetch('/api/push/subscribe',{method:'POST',headers:await bearer(),body:JSON.stringify({subscription:sub.toJSON()})});if(!r.ok){const detail=await r.json().catch(()=>({}));throw Error('Sunucu aboneliği reddetti ('+r.status+'): '+(detail.error||'Bilinmeyen hata')+(detail.code?' ['+detail.code+']':''))}$('pushInfo').textContent='Bildirimler açık.'}catch(e){$('pushInfo').textContent=e.message}};
+$('enablePush').onclick=async()=>{try{if(!config?.vapidPublicKey)throw Error('VAPID kurulumu eksik');if(!('PushManager'in window))throw Error('Tarayıcı desteklemiyor');if(await Notification.requestPermission()!=='granted')throw Error('İzin verilmedi');const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:vapidBytes(config.vapidPublicKey)});const r=await fetch('/api/push/subscribe',{method:'POST',headers:await bearer(),body:JSON.stringify({subscription:sub.toJSON()})})A;if(!r.ok)throw Error('Sunucu aboneliği reddetti');$('pushInfo').textContent='Bildirimler açık.'}catch(e){$('pushInfo').textContent=e.message}};
 $('disablePush').onclick=async()=>{try{const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(sub){const r=await fetch('/api/push/unsubscribe',{method:'POST',headers:await bearer(),body:JSON.stringify({endpoint:sub.endpoint})});if(!r.ok)throw Error('Sunucu aboneliği silemedi');await sub.unsubscribe()}$('pushInfo').textContent='Bildirimler kapalı.'}catch(e){$('pushInfo').textContent=e.message}};
 (async()=>{start();await getConfig();if(session){show();await sync()}else status('Yerel kullanım için çevrimdışı devam et veya giriş yap.');if('serviceWorker'in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(console.warn)})();
