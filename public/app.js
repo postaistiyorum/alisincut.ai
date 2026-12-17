@@ -34,7 +34,36 @@ async function sync(){if(busy||!navigator.onLine||!session?.access_token||!confi
 const pending=rows.filter(x=>x.dirty&&!x.conflict);for(const t of pending){const body={user_id:user,client_key:t.id,title:t.title,project:t.project,priority:t.priority,notes:t.notes,due_at:t.due_at,done:t.done,deleted:t.deleted,client_updated_at:t.client_updated_at};await db('POST','tasks?on_conflict=user_id,client_key',body);t.dirty=false}save();render();const conflicts=rows.filter(x=>x.conflict).length;setSyncState(conflicts?conflicts+' çakışma: yerel veri korundu; JSON yedeği alın.':'Bulutla eşitlendi: '+new Date().toLocaleTimeString('tr-TR'));status('Görevler hazır.')}catch(err){setSyncState('Eşitleme bekliyor: '+err.message);save()}finally{busy=false}}
 $('refresh').onclick=sync;window.addEventListener('online',()=>{status('İnternet geldi, eşitleme başlıyor.');sync()});window.addEventListener('offline',()=>status('Çevrimdışı: Görevler cihazda saklanıyor.'));setInterval(()=>{if(navigator.onLine)sync()},45000);
 async function bearer(){const t=await token();if(!t)throw Error('AI ve bildirimler için giriş gerekli');return {'Content-Type':'application/json',Authorization:'Bearer '+t}}
-function freeDailyPlan(){const active=rows.filter(t=>!t.deleted&&!t.done),out=$('aiResult');if(!out)return status('Plan sonuç alanı bulunamadı.');if(!active.length){out.textContent='Açık görev bulunmuyor. Yeni görev ekleyerek plan oluşturabilirsiniz.';return}const current=Date.now(),dayEnd=new Date();dayEnd.setHours(23,59,59,999);const weight={Acil:0,'Önemli':1,Normal:2};const sorted=[...active].sort((a,b)=>{const da=a.due_at?Date.parse(a.due_at):Infinity,db=b.due_at?Date.parse(b.due_at):Infinity;return Number(da>=current)-Number(db>=current)||(weight[a.priority]??2)-(weight[b.priority]??2)||da-db||a.title.localeCompare(b.title,'tr')});const fmt=new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'short'}),lines=['ÜCRETSİZ GÜNLÜK PLAN','Açık görev: '+active.length,''];for(const [i,t] of sorted.slice(0,10).entries()){const d=t.due_at?new Date(t.due_at):null,when=d&&!Number.isNaN(d.getTime())?fmt.format(d):'Tarih belirtilmemiş',tag=d&&d.getTime()<current?'GECİKMİŞ':d&&d.getTime()<=dayEnd.getTime()?'BUGÜN':'PLANLI';lines.push((i+1)+'. ['+tag+'] '+t.title+' | '+t.priority+' | '+when)}if(sorted.length>10)lines.push('Diğer '+(sorted.length-10)+' açık görev listelenmedi.');lines.push('','Not: Bu liste öncelik ve tarihe göre otomatik sıralanır; yapay zekâ API ücreti yoktur. Görevler değiştirilmez.');out.textContent=lines.join('\n')}
+function freeDailyPlan(){
+  const out=$('aiResult');
+  if(!out)return status('Plan sonuç alanı bulunamadı.');
+  const active=rows.filter(t=>!t.deleted&&!t.done);
+  if(!active.length){out.textContent='Açık görev bulunmuyor. Yeni görev ekleyerek plan oluşturabilirsiniz.';return;}
+  const nowDate=new Date(),nowMs=nowDate.getTime();
+  const start=new Date(nowDate);start.setHours(0,0,0,0);
+  const end=new Date(start);end.setDate(end.getDate()+1);
+  const weight={Acil:0,'Önemli':1,Normal:2};
+  const dueMs=t=>{const n=t.due_at?Date.parse(t.due_at):NaN;return Number.isFinite(n)?n:Infinity};
+  const order=(a,b)=>(weight[a.priority]??2)-(weight[b.priority]??2)||dueMs(a)-dueMs(b)||a.title.localeCompare(b.title,'tr');
+  const late=active.filter(t=>dueMs(t)<nowMs).sort(order);
+  const todayTasks=active.filter(t=>dueMs(t)>=nowMs&&dueMs(t)<end.getTime()).sort((a,b)=>dueMs(a)-dueMs(b)||order(a,b));
+  const later=active.filter(t=>dueMs(t)>=end.getTime()).sort((a,b)=>dueMs(a)-dueMs(b)||order(a,b));
+  const undated=active.filter(t=>dueMs(t)===Infinity).sort(order);
+  const time=d=>new Intl.DateTimeFormat('tr-TR',{hour:'2-digit',minute:'2-digit'}).format(d);
+  const dateTime=d=>new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'short'}).format(d);
+  const lines=['ÜCRETSİZ SAATLİ GÜNLÜK PLAN', 'Açık görev: '+active.length,''];
+  if(late.length){lines.push('⚠ GECİKENLER ('+late.length+')');for(const t of late.slice(0,10))lines.push('• '+t.title+' ['+t.priority+'] | '+dateTime(new Date(dueMs(t))));if(late.length>10)lines.push('... '+(late.length-10)+' geciken görev daha');lines.push('');}
+  lines.push('BUGÜNÜN SAATLİ GÖREVLERİ ('+todayTasks.length+')');
+  if(todayTasks.length){
+    let lastHour=-1;
+    for(const t of todayTasks){const d=new Date(dueMs(t));if(d.getHours()!==lastHour){lastHour=d.getHours();lines.push('');lines.push(String(lastHour).padStart(2,'0')+':00 - '+String(lastHour).padStart(2,'0')+':59');}lines.push('  '+time(d)+'  '+t.title+' ['+t.priority+']');}
+  }else lines.push('Bugün için yaklaşan saatli görev yok.');
+  lines.push('');
+  if(undated.length){lines.push('SAATİ BELİRLENMEMİŞ GÖREVLER ('+undated.length+')');for(const t of undated.slice(0,8))lines.push('• '+t.title+' ['+t.priority+']');if(undated.length>8)lines.push('... '+(undated.length-8)+' görev daha');lines.push('');}
+  if(later.length){lines.push('İLERİ TARİHLİ ('+later.length+')');for(const t of later.slice(0,5))lines.push('• '+dateTime(new Date(dueMs(t)))+'  '+t.title+' ['+t.priority+']');if(later.length>5)lines.push('... '+(later.length-5)+' görev daha');lines.push('');}
+  lines.push('Not: Saatler görevlerin kayıtlı zamanlarıdır. Gecikenler ayrı gösterilir; otomatik olarak bugüne taşınmaz. Görevler değiştirilmez ve ücretli API kullanılmaz.');
+  out.textContent=lines.join('\n');
+}
 $('askAI').onclick=freeDailyPlan;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;$('voice').onclick=()=>{if(!SR)return status('Ses tanıma bu tarayıcıda yok.');const r=new SR();r.lang='tr-TR';r.onresult=e=>{openTask();$('title').value=e.results[0][0].transcript.slice(0,160)};r.onerror=e=>status('Mikrofon: '+e.error);r.start()};
 function vapidBytes(s){const raw=atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0))}
