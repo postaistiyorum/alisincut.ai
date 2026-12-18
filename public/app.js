@@ -43,11 +43,11 @@ function freeDailyPlan(){
   const start=new Date(nowDate);start.setHours(0,0,0,0);
   const end=new Date(start);end.setDate(end.getDate()+1);
   const weight={Acil:0,'Önemli':1,Normal:2};
-  const dueMs=t=>{const n=t.due_at?Date.parse(t.due_at):NaN;return Number.isFinite(n)?n:Infinity};
+  const dueMs=t=>{const n=t.due_at?Date.parse(t.due_at):NaN;return Number.isFinite(n)&&Number.isFinite(new Date(n).getTime())?n:Infinity};
   const order=(a,b)=>(weight[a.priority]??2)-(weight[b.priority]??2)||dueMs(a)-dueMs(b)||a.title.localeCompare(b.title,'tr');
   const late=active.filter(t=>dueMs(t)<nowMs).sort(order);
   const todayTasks=active.filter(t=>dueMs(t)>=nowMs&&dueMs(t)<end.getTime()).sort((a,b)=>dueMs(a)-dueMs(b)||order(a,b));
-  const later=active.filter(t=>dueMs(t)>=end.getTime()).sort((a,b)=>dueMs(a)-dueMs(b)||order(a,b));
+  const later=active.filter(t=>Number.isFinite(dueMs(t))&&dueMs(t)>=end.getTime()).sort((a,b)=>dueMs(a)-dueMs(b)||order(a,b));
   const undated=active.filter(t=>dueMs(t)===Infinity).sort(order);
   const time=d=>new Intl.DateTimeFormat('tr-TR',{hour:'2-digit',minute:'2-digit'}).format(d);
   const dateTime=d=>new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'short'}).format(d);
